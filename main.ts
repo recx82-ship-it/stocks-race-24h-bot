@@ -12,6 +12,10 @@
 //   - Exit: the whole position goes on a -120 bps stop from cost, or when
 //     the close falls below the 90-bar EMA, or the 240-bar return falls
 //     below -55 bps (either held 3 bars).
+//   - Re-entry: after an exit the trend has already failed once on that
+//     symbol, so getting back in needs stronger momentum (+75 bps, not
+//     +55). Weak re-entries into fading trends were the dev window's
+//     losing trades; the stricter bar keeps the good ones and skips them.
 // No clock, no randomness, no environment: every decision is a pure function
 // of the bars and the account, so two runs agree byte for byte.
 
@@ -22,6 +26,7 @@ const FAST_PERIOD = 60;
 const SLOW_PERIOD = 90;
 const MOMENTUM_BARS = 240;
 const ENTRY_MOMENTUM_BPS = 55;
+const REENTRY_MOMENTUM_BPS = 75; // stronger confirmation to re-enter after an exit
 const ADD_MOMENTUM_BPS = 115;
 const STOP_BPS = 120;
 const TAKE_PROFIT_BPS = 200;
@@ -38,6 +43,7 @@ interface Asset {
   dnRun: number;
   added: boolean;
   tpDone: boolean;
+  exited: boolean; // true once this symbol has had a full exit
 }
 
 const assets = new Map<string, Asset>();
@@ -50,6 +56,7 @@ for (const s of SYMBOLS) {
     dnRun: 0,
     added: false,
     tpDone: false,
+    exited: false,
   });
 }
 
@@ -92,8 +99,10 @@ await runBars({
       const close = a.closes[n - 1];
       const mom =
         n > MOMENTUM_BARS ? (close / a.closes[n - 1 - MOMENTUM_BARS] - 1) * 10000 : 0;
+      // After an exit, demand stronger momentum before re-entering.
+      const entryMom = a.exited ? REENTRY_MOMENTUM_BPS : ENTRY_MOMENTUM_BPS;
       const up =
-        close > a.emaSlow && a.emaFast > a.emaSlow && mom > ENTRY_MOMENTUM_BPS;
+        close > a.emaSlow && a.emaFast > a.emaSlow && mom > entryMom;
       const dn = close < a.emaSlow || mom < -ENTRY_MOMENTUM_BPS;
       a.upRun = up ? a.upRun + 1 : 0;
       a.dnRun = dn ? a.dnRun + 1 : 0;
@@ -159,6 +168,7 @@ await runBars({
             max_slippage_bps: MAX_SLIPPAGE_BPS,
           });
           a.dnRun = 0;
+          a.exited = true;
         }
       }
     }
